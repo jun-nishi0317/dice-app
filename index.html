@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="theme-color" content="#007aff" />
+  <title>サイコロ大量試行シミュレーター</title>
+  <style>
+    :root{
+      --bg:#f7f9fc; --card:#fff; --text:#222; --muted:#666; --line:#ddd;
+      --primary:#007aff; --primary-soft:#eef4ff; --danger:#ff3b30; --bar:#4f8cff;
+      --shadow:0 4px 14px rgba(0,0,0,.08);
+      --radius:16px;
+    }
+    *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+    html,body{margin:0;padding:0;background:var(--bg);color:var(--text)}
+    body{
+      font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic",sans-serif;
+      text-align:center;
+    }
+    .app{padding:16px;max-width:980px;margin:0 auto}
+    h1{font-size:28px;margin:10px 0 18px}
+    .controls{
+      display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-bottom:16px
+    }
+    .control-card,.panel{
+      max-width:900px;margin:0 auto 20px;background:var(--card);border-radius:var(--radius);
+      padding:18px;box-shadow:var(--shadow)
+    }
+    label{font-size:16px}
+    input,button{
+      font-size:18px;padding:12px 16px;border-radius:10px;border:1px solid #ccc
+    }
+    input{
+      width:120px;text-align:center;background:#fff;appearance:none;-webkit-appearance:none
+    }
+    button{
+      background:var(--primary);color:#fff;border:none;cursor:pointer
+    }
+    button:active{transform:scale(.98)}
+    button:disabled{background:#9bbce8;cursor:not-allowed}
+    .rollingText{
+      font-size:22px;font-weight:700;color:var(--primary);margin:0 0 12px;min-height:34px
+    }
+    canvas{
+      width:100%;max-width:900px;background:#fff;border-radius:var(--radius);
+      box-shadow:var(--shadow);margin:0 auto 20px;display:block
+    }
+    .summary{font-size:20px;margin-bottom:14px;line-height:1.6}
+    table{width:100%;border-collapse:collapse;margin-top:10px;font-size:18px}
+    th,td{border:1px solid var(--line);padding:10px;text-align:center}
+    th{background:var(--primary-soft)}
+    .hint{font-size:14px;color:var(--muted);margin-top:8px}
+    .btn-group{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+    .quick-group{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+    .quick-group button{background:#5a8dee}
+    .footer-note{font-size:13px;color:var(--muted);margin:10px 0 0}
+    @media (max-width:600px){
+      h1{font-size:24px}
+      input,button{font-size:16px;padding:10px 14px}
+      table{font-size:15px}
+      .summary{font-size:18px}
+      .rollingText{font-size:18px}
+      .control-card,.panel{padding:12px}
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>🎲 サイコロ大量試行シミュレーター</h1>
+
+    <div class="control-card">
+      <div class="controls">
+        <label>
+          サイコロの個数：
+          <input type="number" id="numDice" value="1000" min="1" max="100000">
+        </label>
+        <div class="btn-group">
+          <button id="rollBtn">1回ふる</button>
+          <button id="multi10Btn">10回</button>
+          <button id="multi100Btn">100回</button>
+          <button id="multi1000Btn">1000回</button>
+          <button id="resetBtn">リセット</button>
+        </div>
+      </div>
+      <div class="quick-group">
+        <button data-n="100">100個</button>
+        <button data-n="1000">1000個</button>
+        <button data-n="10000">10000個</button>
+      </div>
+      <div class="hint">※ 「100回」「1000回」は<strong>同じ個数のサイコロ</strong>をまとめて繰り返します。</div>
+    </div>
+
+    <div class="rollingText" id="rollingText">準備完了</div>
+
+    <canvas id="diceCanvas" width="900" height="260"></canvas>
+
+    <div class="panel">
+      <div class="summary" id="summary">まだ実行していません</div>
+
+      <table>
+        <thead>
+          <tr>
+            <th>目</th>
+            <th>個数</th>
+            <th>割合</th>
+            <th>理論値との差</th>
+          </tr>
+        </thead>
+        <tbody id="resultTable"></tbody>
+      </table>
+
+      <div class="footer-note">理論値は「総試行回数 ÷ 6」で計算しています。</div>
+    </div>
+
+    <canvas id="graphCanvas" width="900" height="380"></canvas>
+  </div>
+
+  <script>
+    let isRolling = false;
+    let trialCount = 0;
+    let diceSprites = [];
+
+    const rollBtn = document.getElementById("rollBtn");
+    const multi10Btn = document.getElementById("multi10Btn");
+    const multi100Btn = document.getElementById("multi100Btn");
+    const multi1000Btn = document.getElementById("multi1000Btn");
+    const resetBtn = document.getElementById("resetBtn");
+    const rollingText = document.getElementById("rollingText");
+    const summary = document.getElementById("summary");
+    const resultTable = document.getElementById("resultTable");
+    const diceCanvas = document.getElementById("diceCanvas");
+    const graphCanvas = document.getElementById("graphCanvas");
+    const dctx = diceCanvas.getContext("2d");
+    const gctx = graphCanvas.getContext("2d");
+
+    rollBtn.addEventListener("click", () => startSingleRoll());
+    multi10Btn.addEventListener("click", () => startMultiRoll(10));
+    multi100Btn.addEventListener("click", () => startMultiRoll(100));
+    multi1000Btn.addEventListener("click", () => startMultiRoll(1000));
+    resetBtn.addEventListener("click", resetAll);
+
+    document.querySelectorAll(".quick-group button").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.getElementById("numDice").value = btn.dataset.n;
+      });
+    });
+
+    function getDiceCount() {
+      const n = parseInt(document.getElementById("numDice").value, 10);
+      if (!n || n <= 0) return null;
+      return n;
+    }
+
+    function simulateDice(n) {
+      const counts = [0, 0, 0, 0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        const roll = Math.floor(Math.random() * 6);
+        counts[roll]++;
+      }
+      return counts;
+    }
+
+    function disableButtons(flag) {
+      rollBtn.disabled = flag;
+      multi10Btn.disabled = flag;
+      multi100Btn.disabled = flag;
+      multi1000Btn.disabled = flag;
+      resetBtn.disabled = flag;
+    }
+
+    function createDiceSprites(totalDice) {
+      diceSprites = [];
+      const shown = Math.min(24, Math.max(10, Math.floor(totalDice / 50)));
+
+      for (let i = 0; i < shown; i++) {
+        diceSprites.push({
+          x: Math.random() * (diceCanvas.width - 50),
+          y: Math.random() * (diceCanvas.height - 50),
+          dx: (Math.random() * 4) - 2,
+          dy: (Math.random() * 4) - 2,
+          size: 28 + Math.random() * 10,
+          face: Math.floor(Math.random() * 6) + 1,
+          angle: Math.random() * Math.PI * 2,
+          spin: (Math.random() * 0.12) - 0.06
+        });
+      }
+    }
+
+    function roundRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function drawDie(ctx, x, y, size, face, angle) {
+      ctx.save();
+      ctx.translate(x + size / 2, y + size / 2);
+      ctx.rotate(angle);
+      ctx.translate(-size / 2, -size / 2);
+
+      ctx.fillStyle = "#ffffff";
+      ctx.strokeStyle = "#222";
+      ctx.lineWidth = 2;
+      roundRect(ctx, 0, 0, size, size, 8);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#222";
+      const r = size * 0.08;
+
+      const positions = {
+        1: [[0.5, 0.5]],
+        2: [[0.25, 0.25], [0.75, 0.75]],
+        3: [[0.25, 0.25], [0.5, 0.5], [0.75, 0.75]],
+        4: [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]],
+        5: [[0.25, 0.25], [0.75, 0.25], [0.5, 0.5], [0.25, 0.75], [0.75, 0.75]],
+        6: [[0.25, 0.22], [0.75, 0.22], [0.25, 0.5], [0.75, 0.5], [0.25, 0.78], [0.75, 0.78]]
+      };
+
+      positions[face].forEach(([px, py]) => {
+        ctx.beginPath();
+        ctx.arc(size * px, size * py, r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      ctx.restore();
+    }
+
+    function animateDice(totalDice, duration, done) {
+      isRolling = true;
+      disableButtons(true);
+      createDiceSprites(totalDice);
+
+      const start = performance.now();
+
+      function frame(now) {
+        const elapsed = now - start;
+        dctx.clearRect(0, 0, diceCanvas.width, diceCanvas.height);
+
+        dctx.fillStyle = "#fefefe";
+        dctx.fillRect(0, 0, diceCanvas.width, diceCanvas.height);
+
+        rollingText.textContent = `🎲 ${totalDice.toLocaleString()}個のサイコロを振っています…`;
+
+        diceSprites.forEach(d => {
+          d.x += d.dx;
+          d.y += d.dy;
+          d.angle += d.spin;
+          d.face = Math.floor(Math.random() * 6) + 1;
+
+          if (d.x < 0 || d.x + d.size > diceCanvas.width) d.dx *= -1;
+          if (d.y < 0 || d.y + d.size > diceCanvas.height) d.dy *= -1;
+
+          drawDie(dctx, d.x, d.y, d.size, d.face, d.angle);
+        });
+
+        dctx.fillStyle = "#007aff";
+        dctx.font = "bold 26px sans-serif";
+        dctx.textAlign = "right";
+        dctx.fillText(`${totalDice.toLocaleString()}個`, diceCanvas.width - 20, 35);
+
+        if (elapsed < duration) {
+          requestAnimationFrame(frame);
+        } else {
+          isRolling = false;
+          disableButtons(false);
+          rollingText.textContent = "✅ 計算完了";
+          done();
+        }
+      }
+
+      requestAnimationFrame(frame);
+    }
+
+    function startSingleRoll() {
+      if (isRolling) return;
+      const n = getDiceCount();
+      if (!n) {
+        alert("正しい個数を入力してください。");
+        return;
+      }
+
+      animateDice(n, 1200, () => {
+        trialCount++;
+        const counts = simulateDice(n);
+        displayResults(counts, n, `試行 ${trialCount} 回目`);
+      });
+    }
+
+    function startMultiRoll(times) {
+      if (isRolling) return;
+      const n = getDiceCount();
+      if (!n) {
+        alert("正しい個数を入力してください。");
+        return;
+      }
+
+      animateDice(n * times, 1500, () => {
+        const totalCounts = [0, 0, 0, 0, 0, 0];
+        for (let t = 0; t < times; t++) {
+          const counts = simulateDice(n);
+          for (let i = 0; i < 6; i++) totalCounts[i] += counts[i];
+        }
+        trialCount += times;
+        displayResults(totalCounts, n * times, `${times}回まとめて試行`);
+      });
+    }
+
+    function displayResults(counts, totalRolls, label) {
+      resultTable.innerHTML = "";
+      const theoretical = totalRolls / 6;
+      let total = 0;
+
+      for (let i = 0; i < 6; i++) {
+        total += counts[i];
+        const ratio = ((counts[i] / totalRolls) * 100).toFixed(2);
+        const diff = (counts[i] - theoretical).toFixed(2);
+
+        const row = document.createElement("tr");
+        row.innerHTML = `
+          <td>${i + 1}</td>
+          <td>${counts[i].toLocaleString()}</td>
+          <td>${ratio}%</td>
+          <td>${diff}</td>
+        `;
+        resultTable.appendChild(row);
+      }
+
+      summary.innerHTML = `${label}<br>合計：<strong>${total.toLocaleString()}</strong> 個`;
+      drawBarGraph(counts, totalRolls);
+    }
+
+    function drawBarGraph(counts, totalRolls) {
+      gctx.clearRect(0, 0, graphCanvas.width, graphCanvas.height);
+
+      const width = graphCanvas.width;
+      const height = graphCanvas.height;
+      const padding = 60;
+      const graphWidth = width - padding * 2;
+      const graphHeight = height - padding * 2;
+
+      const maxValue = Math.max(...counts) * 1.15;
+      const theoretical = totalRolls / 6;
+      const barArea = graphWidth / 6;
+      const barWidth = barArea * 0.6;
+
+      gctx.fillStyle = "#ffffff";
+      gctx.fillRect(0, 0, width, height);
+
+      gctx.strokeStyle = "#333";
+      gctx.lineWidth = 2;
+      gctx.beginPath();
+      gctx.moveTo(padding, padding);
+      gctx.lineTo(padding, height - padding);
+      gctx.lineTo(width - padding, height - padding);
+      gctx.stroke();
+
+      for (let i = 0; i <= 5; i++) {
+        const value = Math.round(maxValue * i / 5);
+        const y = height - padding - (graphHeight * i / 5);
+
+        gctx.strokeStyle = "#ddd";
+        gctx.lineWidth = 1;
+        gctx.beginPath();
+        gctx.moveTo(padding, y);
+        gctx.lineTo(width - padding, y);
+        gctx.stroke();
+
+        gctx.fillStyle = "#555";
+        gctx.font = "15px sans-serif";
+        gctx.textAlign = "right";
+        gctx.fillText(value.toLocaleString(), padding - 10, y + 5);
+      }
+
+      const yTheory = height - padding - (theoretical / maxValue) * graphHeight;
+      gctx.strokeStyle = "#ff3b30";
+      gctx.lineWidth = 2;
+      gctx.setLineDash([8, 6]);
+      gctx.beginPath();
+      gctx.moveTo(padding, yTheory);
+      gctx.lineTo(width - padding, yTheory);
+      gctx.stroke();
+      gctx.setLineDash([]);
+
+      gctx.fillStyle = "#ff3b30";
+      gctx.textAlign = "left";
+      gctx.font = "16px sans-serif";
+      gctx.fillText("理論値", padding + 10, yTheory - 8);
+
+      for (let i = 0; i < 6; i++) {
+        const x = padding + i * barArea + (barArea - barWidth) / 2;
+        const barHeight = (counts[i] / maxValue) * graphHeight;
+        const y = height - padding - barHeight;
+
+        gctx.fillStyle = "#4f8cff";
+        gctx.fillRect(x, y, barWidth, barHeight);
+
+        gctx.fillStyle = "#222";
+        gctx.font = "18px sans-serif";
+        gctx.textAlign = "center";
+        gctx.fillText(counts[i].toLocaleString(), x + barWidth / 2, y - 10);
+        gctx.fillText(String(i + 1), x + barWidth / 2, height - padding + 25);
+      }
+    }
+
+    function resetAll() {
+      if (isRolling) return;
+
+      trialCount = 0;
+      rollingText.textContent = "準備完了";
+      summary.textContent = "まだ実行していません";
+      resultTable.innerHTML = "";
+
+      dctx.clearRect(0, 0, diceCanvas.width, diceCanvas.height);
+      gctx.clearRect(0, 0, graphCanvas.width, graphCanvas.height);
+    }
+
+    resetAll();
+  </script>
+</body>
+</html>
